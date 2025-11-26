@@ -1,0 +1,144 @@
+#include <WiFi.h>
+#include <HTTPClient.h>
+#include "DHT.h"
+
+// ================== WIFI CONFIG ==================
+const char* ssid     = "Tioanakbaik";
+const char* password = "00000000";
+const char* thingspeakApiKey = "KYBSL883U4AETKA6";
+
+// ================== PIN SENSOR ===================
+#define DHTPIN 14
+#define DHTTYPE DHT22
+#define LIGHT_DIGITAL_PIN 25
+#define RAIN_DIGITAL_PIN 27
+#define RAIN_ANALOG_PIN 26
+
+DHT dht(DHTPIN, DHTTYPE);
+unsigned long lastMillis = 0;
+const unsigned long intervalMs = 15000;
+
+// ================== STATUS SENSOR =================
+String statusSuhu(float t) {
+  if (t < 20) return "Dingin ❄️";
+  else if (t < 30) return "Normal 🙂";
+  else return "Panas 🔥";
+}
+
+String statusCahaya(int val) {
+  return (val == 1) ? "Terang 💡" : "Gelap 🌙";
+}
+
+String statusHujan(int analogVal) {
+  if (analogVal > 2000) return "Basah / Hujan 🌧️";
+  else if (analogVal > 500) return "Lembab 💧";
+  else return "Kering 🌤️";
+}
+
+// ================== TAMPIL INFO WIFI =================
+void tampilkanInfoWiFi() {
+  Serial.println("=== 📶 INFO WIFI ===");
+  Serial.print("SSID: ");
+  Serial.println(WiFi.SSID());
+  Serial.print("📡 IP Address: ");
+  Serial.println(WiFi.localIP());
+  Serial.print("💻 MAC Address: ");
+  Serial.println(WiFi.macAddress());
+  Serial.print("🔗 RSSI (Kekuatan Sinyal): ");
+  Serial.print(WiFi.RSSI());
+  Serial.println(" dBm");
+  Serial.println("=====================");
+}
+
+// ================== SETUP ==================
+void setup() {
+  Serial.begin(115200);
+  delay(1000);
+
+  Serial.println("\n=== Menghubungkan ke WiFi ===");
+  Serial.print("SSID: ");
+  Serial.println(ssid);
+
+  WiFi.begin(ssid, password);
+
+  int retry = 0;
+  while (WiFi.status() != WL_CONNECTED) {
+    delay(500);
+    Serial.print(".");
+    retry++;
+    if (retry > 40) {  
+      Serial.println("\n❌ Gagal terhubung ke WiFi!");
+      return;
+    }
+  }
+
+  Serial.println("\n✅ Berhasil terhubung ke WiFi!");
+  tampilkanInfoWiFi();
+
+  dht.begin();
+
+  pinMode(LIGHT_DIGITAL_PIN, INPUT);
+  pinMode(RAIN_DIGITAL_PIN, INPUT);
+}
+
+// ================== LOOP ==================
+void loop() {
+
+  // Jika wifi terputus → reconnect otomatis
+  if (WiFi.status() != WL_CONNECTED) {
+    Serial.println("\n❌ WiFi terputus! Mencoba menyambung ulang...");
+    WiFi.reconnect();
+    delay(2000);
+    return;
+  }
+
+  // Tampilkan status WiFi setiap 10 detik
+  static unsigned long wifiTimer = 0;
+  if (millis() - wifiTimer >= 10000) {
+    wifiTimer = millis();
+    tampilkanInfoWiFi();
+  }
+
+  // Interval kirim data sensor
+  if (millis() - lastMillis < intervalMs) return;
+  lastMillis = millis();
+
+  // ================== BACA SENSOR ==================
+  float t = dht.readTemperature();
+  float h = dht.readHumidity();
+  int lightDigital = digitalRead(LIGHT_DIGITAL_PIN);
+  int rainDigital  = digitalRead(RAIN_DIGITAL_PIN);
+  int rainAnalog   = analogRead(RAIN_ANALOG_PIN);
+
+  // ================== STATUS DESKRIPTIF ==================
+  String suhuStatus    = statusSuhu(t);
+  String cahayaStatus  = statusCahaya(lightDigital);
+  String hujanStatus   = statusHujan(rainAnalog);
+
+  // ================== CETAK DATA LENGKAP ==================
+  Serial.println("\n===================== 📊 SENSOR REPORT =====================");
+  Serial.printf("🌡️ Suhu: %.2f °C (%s)\n", t, suhuStatus.c_str());
+  Serial.printf("💧 Kelembapan: %.2f %%\n", h);
+  Serial.printf("💡 Cahaya: %s\n", cahayaStatus.c_str());
+  Serial.printf("🌧️ Hujan (analog): %d (%s)\n", rainAnalog, hujanStatus.c_str());
+  Serial.println("============================================================");
+
+  // ================== KIRIM KE THINGSPEAK ==================
+  HTTPClient http;
+  String url = String("http://api.thingspeak.com/update?api_key=") + thingspeakApiKey
+               + "&field1=" + String(t,2)
+               + "&field2=" + String(h,2)
+               + "&field3=" + String(lightDigital)
+               + "&field4=" + String(rainAnalog);
+
+  http.begin(url);
+  int httpCode = http.GET();
+  
+  if (httpCode > 0) {
+    Serial.printf("📤 ThingSpeak: %d → Response: %s\n", httpCode, http.getString().c_str());
+  } else {
+    Serial.printf("❌ Gagal kirim ke ThingSpeak. Error: %d\n", httpCode);
+  }
+
+  http.end();
+}
